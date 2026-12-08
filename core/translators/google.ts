@@ -135,6 +135,7 @@ function parseGoogleTranslatePayload(payload: unknown): string {
 export class GoogleTranslator implements Translator {
   readonly id = 'google' as const;
   readonly model = 'gtx';
+  readonly cacheScope = 'google\u0000gtx';
   private readonly options: GoogleTranslateOptions;
 
   constructor(options: GoogleTranslateOptions = {}) {

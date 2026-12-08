@@ -11,6 +11,7 @@ export interface RetryOptions {
 export interface Translator {
   readonly id: EngineId;
   readonly model: string;
+  readonly cacheScope: string;
   translateSingle(text: string, targetLang: TargetLang): Promise<string>;
   translateBatchRaw(texts: string[], targetLang: TargetLang): Promise<string[] | null>;
 }

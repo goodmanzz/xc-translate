@@ -9,6 +9,11 @@ export interface OpenAIConfig {
   systemPrompt: string;
 }
 
+export interface OpenAIProfile extends OpenAIConfig {
+  id: string;
+  name: string;
+}
+
 export const DEFAULT_TARGET_LANG: TargetLang = 'zh-CN';
 
 export const SUPPORTED_LANGUAGES: ReadonlyArray<{ code: TargetLang; label: string }> = [

@@ -23,6 +23,23 @@
           </select>
 
           <div id="openai-fields" class="subpanel" hidden>
+            <div class="profile-bar">
+              <select id="profile-select" class="control profile-select" aria-label="配置方案"></select>
+              <button id="add-profile-btn" class="btn btn-secondary btn-compact" type="button">+ 新建</button>
+              <button id="delete-profile-btn" class="btn btn-secondary btn-compact btn-danger" type="button">删除</button>
+            </div>
+
+            <div class="field">
+              <label class="label" for="openai-profile-name">配置名称</label>
+              <input
+                id="openai-profile-name"
+                class="control"
+                type="text"
+                placeholder="例如：DeepSeek-Chat"
+                autocomplete="off"
+              />
+            </div>
+
             <div class="field">
               <label class="label" for="openai-base-url">Base URL</label>
               <input

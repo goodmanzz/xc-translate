@@ -1,4 +1,5 @@
 import {
+  createBlankOpenAIProfile,
   DEFAULT_CONFIG,
   DEFAULT_SYSTEM_PROMPT,
   formatBlacklistText,
@@ -13,6 +14,7 @@ import {
   DEFAULT_TARGET_LANG,
   isTargetLang,
   type OpenAIConfig,
+  type OpenAIProfile,
   type OptionsToBackgroundMessage,
   type TargetLang,
   type TestConnectionResponse,
@@ -21,6 +23,10 @@ import {
 const form = document.getElementById('options-form') as HTMLFormElement;
 const engineSelect = document.getElementById('engine') as HTMLSelectElement;
 const openaiFields = document.getElementById('openai-fields') as HTMLDivElement;
+const profileSelect = document.getElementById('profile-select') as HTMLSelectElement;
+const addProfileButton = document.getElementById('add-profile-btn') as HTMLButtonElement;
+const deleteProfileButton = document.getElementById('delete-profile-btn') as HTMLButtonElement;
+const profileNameInput = document.getElementById('openai-profile-name') as HTMLInputElement;
 const baseUrlInput = document.getElementById('openai-base-url') as HTMLInputElement;
 const apiKeyInput = document.getElementById('openai-api-key') as HTMLInputElement;
 const modelInput = document.getElementById('openai-model') as HTMLInputElement;
@@ -33,9 +39,15 @@ const blacklistInput = document.getElementById('blacklist') as HTMLTextAreaEleme
 const saveButton = document.getElementById('save-btn') as HTMLButtonElement;
 const saveStatus = document.getElementById('save-status') as HTMLParagraphElement;
 
+let profiles: OpenAIProfile[] = [];
+let activeProfileId = '';
 let saveToastTimer: ReturnType<typeof setTimeout> | null = null;
 
-function setHint(el: HTMLElement, message: string, tone: 'neutral' | 'success' | 'error' = 'neutral'): void {
+function setHint(
+  el: HTMLElement,
+  message: string,
+  tone: 'neutral' | 'success' | 'error' = 'neutral'
+): void {
   el.textContent = message;
   el.classList.remove('is-success', 'is-error');
   if (tone === 'success') {
@@ -49,7 +61,56 @@ function toggleOpenAISection(): void {
   openaiFields.hidden = engineSelect.value !== 'openai';
 }
 
-function readOpenAIInputs(): OpenAIConfig {
+function getCurrentProfile(): OpenAIProfile | undefined {
+  return profiles.find((profile) => profile.id === activeProfileId) ?? profiles[0];
+}
+
+function syncInputsToCurrentProfile(): void {
+  const current = getCurrentProfile();
+  if (!current) {
+    return;
+  }
+
+  current.name = profileNameInput.value;
+  current.baseUrl = baseUrlInput.value;
+  current.apiKey = apiKeyInput.value;
+  current.model = modelInput.value;
+  current.systemPrompt = promptInput.value;
+
+  const selectedOption = Array.from(profileSelect.options).find(
+    (option) => option.value === current.id
+  );
+  if (selectedOption) {
+    selectedOption.textContent = current.name.trim() || '未命名配置';
+  }
+}
+
+function renderProfileControls(): void {
+  const current = getCurrentProfile();
+  if (!current) {
+    return;
+  }
+  activeProfileId = current.id;
+
+  profileSelect.textContent = '';
+  for (const profile of profiles) {
+    const option = document.createElement('option');
+    option.value = profile.id;
+    option.textContent = profile.name.trim() || '未命名配置';
+    profileSelect.appendChild(option);
+  }
+  profileSelect.value = activeProfileId;
+
+  profileNameInput.value = current.name;
+  baseUrlInput.value = current.baseUrl;
+  apiKeyInput.value = current.apiKey;
+  modelInput.value = current.model;
+  promptInput.value = current.systemPrompt;
+
+  deleteProfileButton.disabled = profiles.length <= 1;
+}
+
+function readCurrentOpenAIInputs(): OpenAIConfig {
   return {
     baseUrl: baseUrlInput.value.trim(),
     apiKey: apiKeyInput.value.trim(),
@@ -59,6 +120,8 @@ function readOpenAIInputs(): OpenAIConfig {
 }
 
 function readFormConfig(): ExtensionConfig {
+  syncInputsToCurrentProfile();
+
   const engine = isEngineId(engineSelect.value) ? engineSelect.value : DEFAULT_CONFIG.engine;
   const targetLang: TargetLang = isTargetLang(targetLangSelect.value)
     ? targetLangSelect.value
@@ -67,9 +130,19 @@ function readFormConfig(): ExtensionConfig {
     ? styleSelect.value
     : DEFAULT_CONFIG.translationStyle;
 
+  const preparedProfiles: OpenAIProfile[] = profiles.map((profile, idx) => ({
+    id: profile.id,
+    name: profile.name.trim() || `配置 ${idx + 1}`,
+    baseUrl: profile.baseUrl.trim(),
+    apiKey: profile.apiKey.trim(),
+    model: profile.model.trim(),
+    systemPrompt: profile.systemPrompt.trim() || DEFAULT_SYSTEM_PROMPT,
+  }));
+
   return {
     engine,
-    openai: readOpenAIInputs(),
+    openaiProfiles: preparedProfiles,
+    activeProfileId,
     targetLang,
     translationStyle,
     blacklist: parseBlacklistText(blacklistInput.value),
@@ -80,13 +153,13 @@ async function initOptions(): Promise<void> {
   const config = await loadConfig();
 
   engineSelect.value = config.engine;
-  baseUrlInput.value = config.openai.baseUrl;
-  apiKeyInput.value = config.openai.apiKey;
-  modelInput.value = config.openai.model;
-  promptInput.value = config.openai.systemPrompt;
+  profiles = config.openaiProfiles.map((profile) => ({ ...profile }));
+  activeProfileId = config.activeProfileId;
   targetLangSelect.value = config.targetLang;
   styleSelect.value = config.translationStyle;
   blacklistInput.value = formatBlacklistText(config.blacklist);
+
+  renderProfileControls();
   toggleOpenAISection();
 }
 
@@ -95,12 +168,45 @@ engineSelect.addEventListener('change', () => {
   setHint(testResult, '');
 });
 
+for (const inputEl of [profileNameInput, baseUrlInput, apiKeyInput, modelInput, promptInput]) {
+  inputEl.addEventListener('input', () => {
+    syncInputsToCurrentProfile();
+  });
+}
+
+profileSelect.addEventListener('change', () => {
+  syncInputsToCurrentProfile();
+  activeProfileId = profileSelect.value;
+  renderProfileControls();
+  setHint(testResult, '');
+});
+
+addProfileButton.addEventListener('click', () => {
+  syncInputsToCurrentProfile();
+  const nextProfile = createBlankOpenAIProfile(profiles);
+  profiles.push(nextProfile);
+  activeProfileId = nextProfile.id;
+  renderProfileControls();
+  setHint(testResult, '');
+  profileNameInput.focus();
+});
+
+deleteProfileButton.addEventListener('click', () => {
+  if (profiles.length <= 1) {
+    return;
+  }
+  profiles = profiles.filter((profile) => profile.id !== activeProfileId);
+  activeProfileId = profiles[0]?.id ?? '';
+  renderProfileControls();
+  setHint(testResult, '');
+});
+
 testButton.addEventListener('click', () => {
   void handleTestConnection();
 });
 
 async function handleTestConnection(): Promise<void> {
-  const openai = readOpenAIInputs();
+  const openai = readCurrentOpenAIInputs();
   if (!openai.baseUrl) {
     setHint(testResult, '请填写 Base URL', 'error');
     return;
@@ -146,12 +252,13 @@ form.addEventListener('submit', (event) => {
 async function handleSave(): Promise<void> {
   const draft = readFormConfig();
   if (draft.engine === 'openai') {
-    if (!draft.openai.baseUrl) {
-      setHint(saveStatus, '启用 OpenAI 兼容 API 时 Base URL 不能为空', 'error');
+    const active = draft.openaiProfiles.find((p) => p.id === draft.activeProfileId);
+    if (!active?.baseUrl) {
+      setHint(saveStatus, '启用 OpenAI 兼容 API 时当前方案的 Base URL 不能为空', 'error');
       return;
     }
-    if (!draft.openai.model) {
-      setHint(saveStatus, '启用 OpenAI 兼容 API 时 Model 不能为空', 'error');
+    if (!active?.model) {
+      setHint(saveStatus, '启用 OpenAI 兼容 API 时当前方案的 Model 不能为空', 'error');
       return;
     }
   }
@@ -159,8 +266,10 @@ async function handleSave(): Promise<void> {
   saveButton.disabled = true;
   try {
     const saved = await saveConfig(draft);
+    profiles = saved.openaiProfiles.map((profile) => ({ ...profile }));
+    activeProfileId = saved.activeProfileId;
     blacklistInput.value = formatBlacklistText(saved.blacklist);
-    promptInput.value = saved.openai.systemPrompt;
+    renderProfileControls();
 
     setHint(saveStatus, '已保存配置', 'success');
     if (saveToastTimer !== null) {

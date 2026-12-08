@@ -1,5 +1,5 @@
 import { DEFAULT_SYSTEM_PROMPT } from '../config';
-import type { OpenAIConfig, TargetLang } from '../messaging';
+import type { OpenAIConfig, OpenAIProfile, TargetLang } from '../messaging';
 import {
   DEFAULT_RETRY_DELAYS_MS,
   defaultSleep,
@@ -130,10 +130,13 @@ async function extractErrorDetail(response: Response): Promise<string> {
 export class OpenAITranslator implements Translator {
   readonly id = 'openai' as const;
   readonly model: string;
+  readonly profileId: string;
+  readonly cacheScope: string;
   private readonly config: OpenAIConfig;
   private readonly options: RetryOptions;
 
-  constructor(config: OpenAIConfig, options: RetryOptions = {}) {
+  constructor(config: OpenAIConfig | OpenAIProfile, options: RetryOptions = {}) {
+    this.profileId = 'id' in config && typeof config.id === 'string' ? config.id.trim() : '';
     this.config = {
       baseUrl: config.baseUrl.trim(),
       apiKey: config.apiKey.trim(),
@@ -141,6 +144,14 @@ export class OpenAITranslator implements Translator {
       systemPrompt: config.systemPrompt.trim() || DEFAULT_SYSTEM_PROMPT,
     };
     this.model = this.config.model;
+    const normalizedEndpoint = this.config.baseUrl.replace(/\/+$/, '');
+    this.cacheScope = [
+      'openai',
+      this.profileId,
+      normalizedEndpoint,
+      this.model,
+      this.config.systemPrompt,
+    ].join('\u0000');
     this.options = options;
   }
 

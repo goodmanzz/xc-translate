@@ -1,5 +1,6 @@
 import {
   CONFIG_STORAGE_KEY,
+  getActiveOpenAIProfile,
   isUrlBlacklisted,
   loadConfig,
   normalizeConfig,
@@ -56,7 +57,7 @@ function isBackgroundMessage(msg: unknown): msg is BackgroundIncomingMessage {
 
 function createTranslator(config: ExtensionConfig): Translator {
   if (config.engine === 'openai') {
-    return new OpenAITranslator(config.openai);
+    return new OpenAITranslator(getActiveOpenAIProfile(config));
   }
   return new GoogleTranslator();
 }

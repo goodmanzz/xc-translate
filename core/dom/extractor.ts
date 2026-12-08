@@ -58,6 +58,32 @@ const SKIP_EXACT_CLASSES = new Set([
   'katex-display',
   'MathJax_Display',
   'notranslate',
+  'cm-editor',
+  'CodeMirror',
+  'monaco-editor',
+  'shiki',
+  'prism-code',
+]);
+
+const GITHUB_SKIP_CLASSES = new Set([
+  'react-directory-row',
+  'js-navigation-container',
+  'react-code-lines',
+  'react-code-text',
+  'blob-wrapper',
+  'blob-code',
+  'blob-code-inner',
+  'blob-num',
+  'js-file-line-container',
+  'highlight',
+]);
+
+const GITHUB_SKIP_TESTIDS = new Set([
+  'tree-table',
+  'repos-file-tree-container',
+  'code-lines',
+  'blob-content',
+  'latest-commit',
 ]);
 
 const INLINE_NON_PROSE_TAGS = new Set([
@@ -94,12 +120,28 @@ export interface TranslatableBlock {
   text: string;
 }
 
+export interface ExtractOptions {
+  hostname?: string;
+}
+
+function isGitHubHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  return host === 'github.com' || host.endsWith('.github.com');
+}
+
 /**
  * Scan main body content blocks while excluding nav/header/footer/sidebar,
  * code/interactive controls, math/SVG, untranslatable markers, and empty/numeric nodes.
  */
-export function extractTranslatableBlocks(root: ParentNode = document): TranslatableBlock[] {
-  const contentRoots = resolveMainContentRoots(root);
+export function extractTranslatableBlocks(
+  root: ParentNode = document,
+  options: ExtractOptions = {}
+): TranslatableBlock[] {
+  const hostname =
+    options.hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '');
+  const isGitHub = isGitHubHost(hostname);
+
+  const contentRoots = resolveMainContentRoots(root, isGitHub);
   const seen = new Set<Element>();
   const blocks: TranslatableBlock[] = [];
 
@@ -112,7 +154,7 @@ export function extractTranslatableBlocks(root: ParentNode = document): Translat
       }
       seen.add(element);
 
-      if (!isEligibleElement(element)) {
+      if (!isEligibleElement(element, isGitHub)) {
         continue;
       }
 
@@ -146,26 +188,26 @@ export function hasDirectTranslationChild(element: Element): boolean {
   return findDirectTranslationChild(element) !== null;
 }
 
-function resolveMainContentRoots(root: ParentNode): ParentNode[] {
-  const mainRoots = pickTopLevelRoots(root, '[role="main"], main');
-  if (mainRoots.length > 0 && hasExtractableCandidate(mainRoots)) {
+function resolveMainContentRoots(root: ParentNode, isGitHub: boolean): ParentNode[] {
+  const mainRoots = pickTopLevelRoots(root, '[role="main"], main', isGitHub);
+  if (mainRoots.length > 0 && hasExtractableCandidate(mainRoots, isGitHub)) {
     return mainRoots;
   }
 
-  const articleRoots = pickTopLevelRoots(root, 'article');
-  if (articleRoots.length > 0 && hasExtractableCandidate(articleRoots)) {
+  const articleRoots = pickTopLevelRoots(root, 'article', isGitHub);
+  if (articleRoots.length > 0 && hasExtractableCandidate(articleRoots, isGitHub)) {
     return articleRoots;
   }
 
   return [root];
 }
 
-function pickTopLevelRoots(root: ParentNode, selector: string): Element[] {
+function pickTopLevelRoots(root: ParentNode, selector: string, isGitHub: boolean): Element[] {
   const matched = Array.from(root.querySelectorAll(selector));
   const selected: Element[] = [];
 
   for (const el of matched) {
-    if (hasExcludedAncestor(el)) {
+    if (hasExcludedAncestor(el, isGitHub)) {
       continue;
     }
     if (selected.some((parent) => parent.contains(el))) {
@@ -177,11 +219,14 @@ function pickTopLevelRoots(root: ParentNode, selector: string): Element[] {
   return selected;
 }
 
-function hasExtractableCandidate(roots: Element[]): boolean {
+function hasExtractableCandidate(roots: Element[], isGitHub: boolean): boolean {
   for (const root of roots) {
     const candidates = root.querySelectorAll(BLOCK_SELECTOR);
     for (const candidate of candidates) {
-      if (isEligibleElement(candidate) && !isEmptyOrNumeric(collectText(candidate, true))) {
+      if (
+        isEligibleElement(candidate, isGitHub) &&
+        !isEmptyOrNumeric(collectText(candidate, true))
+      ) {
         return true;
       }
     }
@@ -189,8 +234,8 @@ function hasExtractableCandidate(roots: Element[]): boolean {
   return false;
 }
 
-function isEligibleElement(element: Element): boolean {
-  if (hasExcludedAncestor(element)) {
+function isEligibleElement(element: Element, isGitHub: boolean): boolean {
+  if (hasExcludedAncestor(element, isGitHub)) {
     return false;
   }
 
@@ -211,7 +256,10 @@ function getElementClasses(element: Element): string[] {
   return [];
 }
 
-function hasSkipMarkerClassOrAttr(element: Element): boolean {
+function hasSkipMarkerClassOrAttr(
+  element: Element,
+  classes: readonly string[] = getElementClasses(element)
+): boolean {
   if (element.getAttribute('translate')?.toLowerCase() === 'no') {
     return true;
   }
@@ -221,11 +269,23 @@ function hasSkipMarkerClassOrAttr(element: Element): boolean {
     return true;
   }
 
-  const classes = getElementClasses(element);
   return classes.some((cls) => SKIP_EXACT_CLASSES.has(cls));
 }
 
-function hasExcludedAncestor(element: Element): boolean {
+function hasGitHubCodeOrTreeMarker(element: Element, classes: readonly string[]): boolean {
+  if (element.getAttribute('aria-labelledby') === 'folders-and-files') {
+    return true;
+  }
+
+  const testId = element.getAttribute('data-testid');
+  if (testId && GITHUB_SKIP_TESTIDS.has(testId)) {
+    return true;
+  }
+
+  return classes.some((cls) => GITHUB_SKIP_CLASSES.has(cls));
+}
+
+function hasExcludedAncestor(element: Element, isGitHub: boolean): boolean {
   let current: Element | null = element;
 
   while (current) {
@@ -243,7 +303,12 @@ function hasExcludedAncestor(element: Element): boolean {
       return true;
     }
 
-    if (hasSkipMarkerClassOrAttr(current)) {
+    const classes = getElementClasses(current);
+    if (hasSkipMarkerClassOrAttr(current, classes)) {
+      return true;
+    }
+
+    if (isGitHub && hasGitHubCodeOrTreeMarker(current, classes)) {
       return true;
     }
 
@@ -257,7 +322,6 @@ function hasExcludedAncestor(element: Element): boolean {
         return true;
       }
 
-      const classes = getElementClasses(current);
       if (classes.some((cls) => CHROME_CLASS_RE.test(cls))) {
         return true;
       }

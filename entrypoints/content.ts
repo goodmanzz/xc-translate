@@ -98,7 +98,9 @@ export default defineContentScript({
       restoreTranslations();
 
       const root = document.body ?? document.documentElement;
-      const blocks = extractTranslatableBlocks(root);
+      const blocks = extractTranslatableBlocks(root, {
+        hostname: window.location.hostname,
+      });
 
       if (blocks.length > 0) {
         const isOpenAI = config.engine === 'openai';

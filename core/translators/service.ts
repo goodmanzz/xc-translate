@@ -30,7 +30,7 @@ export class TranslationService {
     targetLang: TargetLang,
     translator: Translator = this.defaultTranslator
   ): Promise<string> {
-    const cached = this.cache.get(translator.id, translator.model, targetLang, text);
+    const cached = this.cache.get(translator.cacheScope, targetLang, text);
     if (cached !== undefined) {
       return cached;
     }
@@ -38,7 +38,7 @@ export class TranslationService {
     const translated = await this.queue.enqueue(() =>
       translator.translateSingle(text, targetLang)
     );
-    this.cache.set(translator.id, translator.model, targetLang, text, translated);
+    this.cache.set(translator.cacheScope, targetLang, text, translated);
     return translated;
   }
 
@@ -51,7 +51,7 @@ export class TranslationService {
     const missingEntries: Array<{ index: number; text: string }> = [];
 
     for (const [index, text] of texts.entries()) {
-      const cached = this.cache.get(translator.id, translator.model, targetLang, text);
+      const cached = this.cache.get(translator.cacheScope, targetLang, text);
       if (cached !== undefined) {
         results[index] = { ok: true, translatedText: cached };
       } else {
@@ -91,7 +91,7 @@ export class TranslationService {
         if (translated === undefined) {
           continue;
         }
-        this.cache.set(translator.id, translator.model, targetLang, entry.text, translated);
+        this.cache.set(translator.cacheScope, targetLang, entry.text, translated);
         results[entry.index] = { ok: true, translatedText: translated };
       }
       return results as TranslateBatchItemResult[];

@@ -1,9 +1,10 @@
-import type { EngineId, TargetLang } from './messaging';
+import type { TargetLang } from './messaging';
 
 const DEFAULT_MAX_ENTRIES = 2000;
 
 /**
- * In-memory LRU translation cache keyed by engine, model, target language, and source text.
+ * In-memory LRU translation cache keyed by translator scope (engine, profile, endpoint,
+ * model, systemPrompt), target language, and source text.
  */
 export class TranslationCache {
   private readonly maxEntries: number;
@@ -17,8 +18,8 @@ export class TranslationCache {
     return this.store.size;
   }
 
-  get(engine: EngineId, model: string, targetLang: TargetLang, text: string): string | undefined {
-    const key = this.makeKey(engine, model, targetLang, text);
+  get(cacheScope: string, targetLang: TargetLang, text: string): string | undefined {
+    const key = this.makeKey(cacheScope, targetLang, text);
     const hit = this.store.get(key);
     if (hit === undefined) {
       return undefined;
@@ -30,14 +31,8 @@ export class TranslationCache {
     return hit;
   }
 
-  set(
-    engine: EngineId,
-    model: string,
-    targetLang: TargetLang,
-    text: string,
-    translatedText: string
-  ): void {
-    const key = this.makeKey(engine, model, targetLang, text);
+  set(cacheScope: string, targetLang: TargetLang, text: string, translatedText: string): void {
+    const key = this.makeKey(cacheScope, targetLang, text);
     if (this.store.has(key)) {
       this.store.delete(key);
     } else if (this.store.size >= this.maxEntries) {
@@ -54,7 +49,7 @@ export class TranslationCache {
     this.store.clear();
   }
 
-  private makeKey(engine: EngineId, model: string, targetLang: TargetLang, text: string): string {
-    return `${engine}\u0000${model.trim()}\u0000${targetLang}\u0000${text.trim()}`;
+  private makeKey(cacheScope: string, targetLang: TargetLang, text: string): string {
+    return `${cacheScope}\u0000${targetLang}\u0000${text.trim()}`;
   }
 }
