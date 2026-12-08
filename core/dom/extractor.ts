@@ -20,7 +20,28 @@ const BLOCK_TAGS = new Set([
 ]);
 const BLOCK_SELECTOR =
   'p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th, summary, dt, dd, figcaption';
-const SKIP_TAGS = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'NAV', 'ASIDE', 'FOOTER']);
+
+const SKIP_TAGS = new Set([
+  'NAV',
+  'HEADER',
+  'FOOTER',
+  'ASIDE',
+  'CODE',
+  'PRE',
+  'KBD',
+  'SAMP',
+  'TEXTAREA',
+  'INPUT',
+  'BUTTON',
+  'SELECT',
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'SVG',
+  'MATH',
+  'MJX-CONTAINER',
+]);
+
 const SKIP_ROLES = new Set([
   'navigation',
   'banner',
@@ -30,11 +51,42 @@ const SKIP_ROLES = new Set([
   'menu',
   'search',
 ]);
+
+const SKIP_EXACT_CLASSES = new Set([
+  'katex',
+  'MathJax',
+  'katex-display',
+  'MathJax_Display',
+  'notranslate',
+]);
+
+const INLINE_NON_PROSE_TAGS = new Set([
+  'CODE',
+  'KBD',
+  'SAMP',
+  'SVG',
+  'MATH',
+  'MJX-CONTAINER',
+]);
+
+const ALWAYS_SKIP_TEXT_TAGS = new Set([
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'PRE',
+  'SVG',
+  'TEXTAREA',
+  'INPUT',
+  'BUTTON',
+  'SELECT',
+  'ANNOTATION',
+  'ANNOTATION-XML',
+]);
+
 const CHROME_ID_RE =
   /^(?:site-?header|site-?footer|page-?header|page-?footer|header|footer|nav|navbar|nav-?bar|topbar|sidebar|side-?bar|breadcrumb|menu)$/i;
 const CHROME_CLASS_RE =
   /^(?:site-?header|site-?footer|page-?footer|navbar|nav-?bar|topbar|top-?nav|bottom-?nav|sidebar|side-?bar|breadcrumb|breadcrumbs|header-?nav|footer-?nav)$/i;
-const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'PRE']);
 const PURE_NUMERIC_OR_SYMBOL_RE = /^[\d\s.,:%+\-*/=()[\]{}#°]+$/;
 
 export interface TranslatableBlock {
@@ -43,8 +95,8 @@ export interface TranslatableBlock {
 }
 
 /**
- * Scan main body content blocks while excluding top/bottom navbars, sidebars, footers,
- * code/script/style blocks, and pure whitespace/numeric nodes.
+ * Scan main body content blocks while excluding nav/header/footer/sidebar,
+ * code/interactive controls, math/SVG, untranslatable markers, and empty/numeric nodes.
  */
 export function extractTranslatableBlocks(root: ParentNode = document): TranslatableBlock[] {
   const contentRoots = resolveMainContentRoots(root);
@@ -81,6 +133,19 @@ export function extractTranslatableBlocks(root: ParentNode = document): Translat
   return blocks;
 }
 
+export function findDirectTranslationChild(element: Element): Element | null {
+  for (const child of element.children) {
+    if (child.getAttribute(TRANS_ATTR) === TRANS_ATTR_VALUE) {
+      return child;
+    }
+  }
+  return null;
+}
+
+export function hasDirectTranslationChild(element: Element): boolean {
+  return findDirectTranslationChild(element) !== null;
+}
+
 function resolveMainContentRoots(root: ParentNode): ParentNode[] {
   const mainRoots = pickTopLevelRoots(root, '[role="main"], main');
   if (mainRoots.length > 0 && hasExtractableCandidate(mainRoots)) {
@@ -100,7 +165,7 @@ function pickTopLevelRoots(root: ParentNode, selector: string): Element[] {
   const selected: Element[] = [];
 
   for (const el of matched) {
-    if (hasChromeAncestor(el)) {
+    if (hasExcludedAncestor(el)) {
       continue;
     }
     if (selected.some((parent) => parent.contains(el))) {
@@ -124,17 +189,8 @@ function hasExtractableCandidate(roots: Element[]): boolean {
   return false;
 }
 
-export function hasDirectTranslationChild(element: Element): boolean {
-  for (const child of element.children) {
-    if (child.getAttribute(TRANS_ATTR) === TRANS_ATTR_VALUE) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function isEligibleElement(element: Element): boolean {
-  if (hasChromeAncestor(element)) {
+  if (hasExcludedAncestor(element)) {
     return false;
   }
 
@@ -145,22 +201,38 @@ function isEligibleElement(element: Element): boolean {
   return true;
 }
 
-function hasChromeAncestor(element: Element): boolean {
+function getElementClasses(element: Element): string[] {
+  if (element.classList && element.classList.length > 0) {
+    return Array.from(element.classList);
+  }
+  if (typeof element.className === 'string' && element.className.trim()) {
+    return element.className.trim().split(/\s+/);
+  }
+  return [];
+}
+
+function hasSkipMarkerClassOrAttr(element: Element): boolean {
+  if (element.getAttribute('translate')?.toLowerCase() === 'no') {
+    return true;
+  }
+
+  const contentEditable = element.getAttribute('contenteditable')?.toLowerCase();
+  if (contentEditable === 'true' || contentEditable === '') {
+    return true;
+  }
+
+  const classes = getElementClasses(element);
+  return classes.some((cls) => SKIP_EXACT_CLASSES.has(cls));
+}
+
+function hasExcludedAncestor(element: Element): boolean {
   let current: Element | null = element;
 
   while (current) {
-    const tag = current.tagName;
+    const tag = current.tagName.toUpperCase();
 
     if (SKIP_TAGS.has(tag)) {
       return true;
-    }
-
-    if (tag === 'HEADER') {
-      const insideMainOrArticle = current.closest('main, article') !== null;
-      const containsNav = current.querySelector('nav, [role="navigation"], [role="search"]') !== null;
-      if (!insideMainOrArticle || containsNav) {
-        return true;
-      }
     }
 
     if (current.hasAttribute('hidden') || current.getAttribute('aria-hidden') === 'true') {
@@ -168,6 +240,10 @@ function hasChromeAncestor(element: Element): boolean {
     }
 
     if (current.getAttribute(TRANS_ATTR) === TRANS_ATTR_VALUE) {
+      return true;
+    }
+
+    if (hasSkipMarkerClassOrAttr(current)) {
       return true;
     }
 
@@ -181,11 +257,9 @@ function hasChromeAncestor(element: Element): boolean {
         return true;
       }
 
-      if (typeof current.className === 'string' && current.className.trim()) {
-        const classes = current.className.trim().split(/\s+/);
-        if (classes.some((cls) => CHROME_CLASS_RE.test(cls))) {
-          return true;
-        }
+      const classes = getElementClasses(current);
+      if (classes.some((cls) => CHROME_CLASS_RE.test(cls))) {
+        return true;
       }
     }
 
@@ -196,10 +270,10 @@ function hasChromeAncestor(element: Element): boolean {
 }
 
 /**
- * Collect text belonging to `element` while skipping nested target blocks (to avoid
- * double translation such as `<blockquote><p>...</p></blockquote>`) and ignored tags.
+ * Collect text belonging to `element` while skipping nested target blocks, hidden
+ * elements, SVGs, and optionally inline code/math/untranslatable fragments.
  */
-function collectText(root: Element, excludeInlineCode: boolean): string {
+function collectText(root: Element, excludeInlineNonProse: boolean): string {
   const chunks: string[] = [];
 
   function walk(node: Node): void {
@@ -215,7 +289,9 @@ function collectText(root: Element, excludeInlineCode: boolean): string {
     }
 
     const el = node as Element;
-    if (el !== root && BLOCK_TAGS.has(el.tagName)) {
+    const tag = el.tagName.toUpperCase();
+
+    if (el !== root && BLOCK_TAGS.has(tag)) {
       return;
     }
 
@@ -223,16 +299,23 @@ function collectText(root: Element, excludeInlineCode: boolean): string {
       return;
     }
 
-    if (SKIP_TEXT_TAGS.has(el.tagName)) {
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') {
       return;
     }
 
-    if (el.tagName === 'BR') {
+    if (ALWAYS_SKIP_TEXT_TAGS.has(tag)) {
+      return;
+    }
+
+    if (tag === 'BR') {
       chunks.push(' ');
       return;
     }
 
-    if (excludeInlineCode && el.tagName === 'CODE') {
+    if (
+      excludeInlineNonProse &&
+      (INLINE_NON_PROSE_TAGS.has(tag) || hasSkipMarkerClassOrAttr(el))
+    ) {
       return;
     }
 

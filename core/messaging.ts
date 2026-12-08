@@ -17,11 +17,17 @@ export type PopupToContentMessage =
   | { type: 'TRANSLATE_PAGE'; targetLang: TargetLang }
   | { type: 'RESTORE_PAGE' };
 
-export type ContentToBackgroundMessage = {
-  type: 'TRANSLATE_TEXT';
-  text: string;
-  targetLang: TargetLang;
-};
+export type ContentToBackgroundMessage =
+  | {
+      type: 'TRANSLATE_TEXT';
+      text: string;
+      targetLang: TargetLang;
+    }
+  | {
+      type: 'TRANSLATE_BATCH';
+      texts: string[];
+      targetLang: TargetLang;
+    };
 
 export type RuntimeMessage = PopupToContentMessage | ContentToBackgroundMessage;
 
@@ -50,6 +56,26 @@ export type TranslateTextResponse =
   | {
       ok: true;
       translatedText: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type TranslateBatchItemResult =
+  | {
+      ok: true;
+      translatedText: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type TranslateBatchResponse =
+  | {
+      ok: true;
+      results: TranslateBatchItemResult[];
     }
   | {
       ok: false;

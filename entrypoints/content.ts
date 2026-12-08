@@ -1,8 +1,10 @@
 import { extractTranslatableBlocks } from '../core/dom/extractor';
 import {
-  appendTranslationNode,
+  applyTranslationResult,
   hasTranslatedNodes,
+  removeTranslationPlaceholder,
   restoreTranslations,
+  showTranslationPlaceholder,
 } from '../core/dom/renderer';
 import { ViewportTranslationScheduler } from '../core/dom/scheduler';
 import type {
@@ -10,8 +12,9 @@ import type {
   PopupToContentMessage,
   RestorePageResponse,
   TargetLang,
+  TranslateBatchItemResult,
+  TranslateBatchResponse,
   TranslatePageResponse,
-  TranslateTextResponse,
   TranslationStatusResponse,
 } from '../core/messaging';
 
@@ -23,25 +26,29 @@ function isPopupMessage(msg: unknown): msg is PopupToContentMessage {
   return type === 'GET_TRANSLATION_STATUS' || type === 'TRANSLATE_PAGE' || type === 'RESTORE_PAGE';
 }
 
-async function requestTranslation(text: string, targetLang: TargetLang): Promise<string> {
+async function requestBatchTranslation(
+  texts: string[],
+  targetLang: TargetLang
+): Promise<TranslateBatchItemResult[]> {
   const payload: ContentToBackgroundMessage = {
-    type: 'TRANSLATE_TEXT',
-    text,
+    type: 'TRANSLATE_BATCH',
+    texts,
     targetLang,
   };
 
-  const response = (await browser.runtime.sendMessage(payload)) as TranslateTextResponse | undefined;
+  const response = (await browser.runtime.sendMessage(payload)) as TranslateBatchResponse | undefined;
   if (!response || !response.ok) {
     throw new Error(response?.error ?? 'No response from background proxy');
   }
 
-  return response.translatedText;
+  return response.results;
 }
 
 export default defineContentScript({
   matches: ['http://*/*', 'https://*/*'],
   main() {
     let activeScheduler: ViewportTranslationScheduler | null = null;
+    let sessionId = 0;
 
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!isPopupMessage(message)) {
@@ -59,6 +66,7 @@ export default defineContentScript({
       }
 
       if (message.type === 'RESTORE_PAGE') {
+        sessionId += 1;
         activeScheduler?.stop();
         activeScheduler = null;
         const removedCount = restoreTranslations();
@@ -72,6 +80,9 @@ export default defineContentScript({
 
       if (message.type === 'TRANSLATE_PAGE') {
         try {
+          sessionId += 1;
+          const activeSession = sessionId;
+
           activeScheduler?.stop();
           activeScheduler = null;
           restoreTranslations();
@@ -82,12 +93,32 @@ export default defineContentScript({
           if (blocks.length > 0) {
             const scheduler = new ViewportTranslationScheduler({
               blocks,
-              translate: (text) => requestTranslation(text, message.targetLang),
-              onTranslated: (block, translated) => {
-                appendTranslationNode(block.element, translated);
+              preloadMarginPx: 600,
+              batchDebounceMs: 100,
+              maxBatchItems: 10,
+              maxBatchChars: 1500,
+              translateBatch: async (texts) => {
+                const results = await requestBatchTranslation(texts, message.targetLang);
+                if (activeSession !== sessionId) {
+                  throw new Error('Translation session invalidated');
+                }
+                return results;
               },
-              concurrency: 4,
-              preloadMarginPx: 250,
+              onQueued: (block) => {
+                if (activeSession === sessionId) {
+                  showTranslationPlaceholder(block.element);
+                }
+              },
+              onTranslated: (block, translated) => {
+                if (activeSession === sessionId) {
+                  applyTranslationResult(block.element, translated);
+                }
+              },
+              onFailed: (block) => {
+                if (activeSession === sessionId) {
+                  removeTranslationPlaceholder(block.element);
+                }
+              },
             });
             activeScheduler = scheduler;
             scheduler.start();

@@ -1,36 +1,50 @@
+import type { TranslateBatchItemResult } from '../messaging';
 import type { TranslatableBlock } from './extractor';
 
 export interface ViewportTranslatorOptions {
   blocks: TranslatableBlock[];
-  translate: (text: string) => Promise<string>;
+  translateBatch: (texts: string[]) => Promise<TranslateBatchItemResult[]>;
+  onQueued?: (block: TranslatableBlock) => void;
   onTranslated: (block: TranslatableBlock, translatedText: string) => void;
-  concurrency?: number;
+  onFailed?: (block: TranslatableBlock) => void;
   preloadMarginPx?: number;
+  batchDebounceMs?: number;
+  maxBatchItems?: number;
+  maxBatchChars?: number;
 }
 
 /**
- * Translate visible blocks first with bounded concurrency, and lazily trigger
- * remaining blocks via IntersectionObserver as the user scrolls.
+ * Lazily observe blocks via IntersectionObserver (600px preload), debounce into
+ * size-bounded batches, and ignore stale responses when stopped/restored via sessionId.
  */
 export class ViewportTranslationScheduler {
-  private readonly translate: (text: string) => Promise<string>;
+  private readonly translateBatch: (texts: string[]) => Promise<TranslateBatchItemResult[]>;
+  private readonly onQueued?: (block: TranslatableBlock) => void;
   private readonly onTranslated: (block: TranslatableBlock, translatedText: string) => void;
-  private readonly concurrency: number;
+  private readonly onFailed?: (block: TranslatableBlock) => void;
   private readonly preloadMarginPx: number;
+  private readonly batchDebounceMs: number;
+  private readonly maxBatchItems: number;
+  private readonly maxBatchChars: number;
 
   private readonly pendingByElement = new Map<Element, TranslatableBlock>();
   private readonly scheduledElements = new WeakSet<Element>();
-  private readonly queue: TranslatableBlock[] = [];
+  private readonly batchBuffer: TranslatableBlock[] = [];
 
   private observer: IntersectionObserver | null = null;
-  private activeWorkers = 0;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private sessionId = 0;
   private disposed = false;
 
   constructor(options: ViewportTranslatorOptions) {
-    this.translate = options.translate;
+    this.translateBatch = options.translateBatch;
+    this.onQueued = options.onQueued;
     this.onTranslated = options.onTranslated;
-    this.concurrency = options.concurrency ?? 4;
-    this.preloadMarginPx = options.preloadMarginPx ?? 250;
+    this.onFailed = options.onFailed;
+    this.preloadMarginPx = options.preloadMarginPx ?? 600;
+    this.batchDebounceMs = options.batchDebounceMs ?? 100;
+    this.maxBatchItems = options.maxBatchItems ?? 10;
+    this.maxBatchChars = options.maxBatchChars ?? 1500;
 
     for (const block of options.blocks) {
       this.pendingByElement.set(block.element, block);
@@ -42,29 +56,23 @@ export class ViewportTranslationScheduler {
       return;
     }
 
-    // Immediately queue blocks already in or near the viewport before waiting for scroll/IO.
-    this.enqueueNearViewportBlocks();
+    this.sessionId += 1;
 
-    if (this.pendingByElement.size > 0 && typeof IntersectionObserver === 'function') {
+    if (typeof IntersectionObserver === 'function') {
       this.observer = new IntersectionObserver(
         (entries) => {
           if (this.disposed) {
             return;
           }
 
-          let added = false;
           for (const entry of entries) {
             if (!entry.isIntersecting) {
               continue;
             }
             const block = this.pendingByElement.get(entry.target);
-            if (block && this.enqueueBlock(block)) {
-              added = true;
+            if (block) {
+              this.enqueueBlock(block);
             }
-          }
-
-          if (added) {
-            this.pumpQueue();
           }
         },
         {
@@ -79,24 +87,33 @@ export class ViewportTranslationScheduler {
       }
     }
 
-    this.pumpQueue();
+    // Also evaluate current viewport immediately so visible blocks do not wait for an IO tick.
+    this.enqueueNearViewportBlocks();
   }
 
   stop(): void {
     this.disposed = true;
+    this.sessionId += 1;
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
     this.observer?.disconnect();
     this.observer = null;
     this.pendingByElement.clear();
-    this.queue.length = 0;
+    this.batchBuffer.length = 0;
   }
 
   isActive(): boolean {
     return !this.disposed;
   }
 
+  get currentSessionId(): number {
+    return this.sessionId;
+  }
+
   private enqueueNearViewportBlocks(): void {
     if (typeof window === 'undefined') {
-      // Fallback for non-window test environments: enqueue everything immediately.
       for (const block of Array.from(this.pendingByElement.values())) {
         this.enqueueBlock(block);
       }
@@ -117,65 +134,89 @@ export class ViewportTranslationScheduler {
     }
   }
 
-  private enqueueBlock(block: TranslatableBlock): boolean {
+  private enqueueBlock(block: TranslatableBlock): void {
     if (this.disposed || this.scheduledElements.has(block.element)) {
-      return false;
+      return;
     }
 
     this.scheduledElements.add(block.element);
     this.pendingByElement.delete(block.element);
     this.observer?.unobserve(block.element);
-    this.queue.push(block);
-    return true;
-  }
+    this.onQueued?.(block);
 
-  private popNextBlock(): TranslatableBlock | undefined {
-    if (this.queue.length <= 1 || typeof window === 'undefined') {
-      return this.queue.shift();
+    const currentBufferChars = this.batchBuffer.reduce((sum, item) => sum + item.text.length, 0);
+    const wouldExceedItems = this.batchBuffer.length >= this.maxBatchItems;
+    const wouldExceedChars =
+      this.batchBuffer.length > 0 && currentBufferChars + block.text.length > this.maxBatchChars;
+
+    if (wouldExceedItems || wouldExceedChars) {
+      this.flushBufferedBatch();
     }
 
-    // Prioritize blocks currently visible inside the viewport if user scrolled quickly.
-    const viewHeight = window.innerHeight;
-    const visibleIndex = this.queue.findIndex((item) => {
-      const rect = item.element.getBoundingClientRect();
-      return rect.bottom >= 0 && rect.top <= viewHeight;
-    });
+    this.batchBuffer.push(block);
 
-    if (visibleIndex > 0) {
-      const [picked] = this.queue.splice(visibleIndex, 1);
-      return picked;
+    const nextChars = this.batchBuffer.reduce((sum, item) => sum + item.text.length, 0);
+    if (this.batchBuffer.length >= this.maxBatchItems || nextChars >= this.maxBatchChars) {
+      this.flushBufferedBatch();
+      return;
     }
 
-    return this.queue.shift();
+    this.scheduleDebounceFlush();
   }
 
-  private pumpQueue(): void {
-    while (!this.disposed && this.activeWorkers < this.concurrency && this.queue.length > 0) {
-      const next = this.popNextBlock();
-      if (!next) {
-        break;
-      }
-
-      this.activeWorkers += 1;
-      void this.processBlock(next);
+  private scheduleDebounceFlush(): void {
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
     }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
+      this.flushBufferedBatch();
+    }, this.batchDebounceMs);
   }
 
-  private async processBlock(block: TranslatableBlock): Promise<void> {
+  private flushBufferedBatch(): void {
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+
+    if (this.disposed || this.batchBuffer.length === 0) {
+      return;
+    }
+
+    const batch = this.batchBuffer.splice(0, this.batchBuffer.length);
+    const activeSession = this.sessionId;
+    void this.dispatchBatch(batch, activeSession);
+  }
+
+  private async dispatchBatch(batch: TranslatableBlock[], activeSession: number): Promise<void> {
     try {
-      if (this.disposed || !block.element.isConnected) {
+      const results = await this.translateBatch(batch.map((item) => item.text));
+      if (this.disposed || activeSession !== this.sessionId) {
         return;
       }
-      const translatedText = await this.translate(block.text);
-      if (this.disposed || !block.element.isConnected) {
-        return;
+
+      for (const [index, block] of batch.entries()) {
+        if (!block.element.isConnected) {
+          continue;
+        }
+
+        const itemResult = results[index];
+        if (itemResult?.ok) {
+          this.onTranslated(block, itemResult.translatedText);
+        } else {
+          this.onFailed?.(block);
+        }
       }
-      this.onTranslated(block, translatedText);
     } catch {
-      // Skip failed segment so other visible paragraphs keep rendering smoothly.
-    } finally {
-      this.activeWorkers -= 1;
-      this.pumpQueue();
+      if (this.disposed || activeSession !== this.sessionId) {
+        return;
+      }
+      for (const block of batch) {
+        if (block.element.isConnected) {
+          this.onFailed?.(block);
+        }
+      }
     }
   }
 }
