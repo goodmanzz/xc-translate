@@ -1,4 +1,13 @@
 export type TargetLang = 'zh-CN' | 'en' | 'ja';
+export type EngineId = 'google' | 'openai';
+export type TranslationStyle = 'subtle' | 'underline' | 'left-border';
+
+export interface OpenAIConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+}
 
 export const DEFAULT_TARGET_LANG: TargetLang = 'zh-CN';
 
@@ -15,7 +24,8 @@ export function isTargetLang(value: string): value is TargetLang {
 export type PopupToContentMessage =
   | { type: 'GET_TRANSLATION_STATUS' }
   | { type: 'TRANSLATE_PAGE'; targetLang: TargetLang }
-  | { type: 'RESTORE_PAGE' };
+  | { type: 'RESTORE_PAGE' }
+  | { type: 'TOGGLE_TRANSLATE'; targetLang?: TargetLang };
 
 export type ContentToBackgroundMessage =
   | {
@@ -29,12 +39,22 @@ export type ContentToBackgroundMessage =
       targetLang: TargetLang;
     };
 
-export type RuntimeMessage = PopupToContentMessage | ContentToBackgroundMessage;
+export type OptionsToBackgroundMessage = {
+  type: 'TEST_OPENAI_CONNECTION';
+  openai: OpenAIConfig;
+  targetLang: TargetLang;
+};
+
+export type RuntimeMessage =
+  | PopupToContentMessage
+  | ContentToBackgroundMessage
+  | OptionsToBackgroundMessage;
 
 export type TranslationStatusResponse = {
   ok: true;
   isTranslated: boolean;
   isTranslating: boolean;
+  isBlacklisted: boolean;
 };
 
 export type TranslatePageResponse =
@@ -50,6 +70,11 @@ export type TranslatePageResponse =
 export type RestorePageResponse = {
   ok: true;
   removedCount: number;
+};
+
+export type ToggleTranslateResponse = {
+  ok: true;
+  action: 'translated' | 'restored' | 'ignored';
 };
 
 export type TranslateTextResponse =
@@ -76,6 +101,16 @@ export type TranslateBatchResponse =
   | {
       ok: true;
       results: TranslateBatchItemResult[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type TestConnectionResponse =
+  | {
+      ok: true;
+      translatedText: string;
     }
   | {
       ok: false;

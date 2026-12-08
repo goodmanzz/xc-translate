@@ -1,3 +1,4 @@
+import { isUrlBlacklisted, loadConfig } from '../../core/config';
 import {
   DEFAULT_TARGET_LANG,
   isTargetLang,
@@ -8,36 +9,15 @@ import {
   type TranslationStatusResponse,
 } from '../../core/messaging';
 
-const LANG_STORAGE_KEY = 'xc_translate_target_lang';
-
 type ButtonMode = 'translate' | 'restore';
 
 const targetLangSelect = document.getElementById('target-lang') as HTMLSelectElement;
+const openOptionsButton = document.getElementById('open-options-btn') as HTMLButtonElement;
 const actionButton = document.getElementById('action-btn') as HTMLButtonElement;
 const statusText = document.getElementById('status-text') as HTMLParagraphElement;
 
 let currentMode: ButtonMode = 'translate';
 let activeTabId: number | null = null;
-
-function loadTargetLang(): TargetLang {
-  try {
-    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
-    if (saved && isTargetLang(saved)) {
-      return saved;
-    }
-  } catch {
-    // Ignore storage access errors.
-  }
-  return DEFAULT_TARGET_LANG;
-}
-
-function saveTargetLang(lang: TargetLang): void {
-  try {
-    window.localStorage.setItem(LANG_STORAGE_KEY, lang);
-  } catch {
-    // Ignore storage access errors.
-  }
-}
 
 function setStatus(message: string, isError = false): void {
   statusText.textContent = message;
@@ -65,16 +45,13 @@ async function sendToActiveTab<T>(message: PopupToContentMessage): Promise<T> {
   return (await browser.tabs.sendMessage(activeTabId, message)) as T;
 }
 
-async function initPopup(): Promise<void> {
-  const initialLang = loadTargetLang();
-  targetLangSelect.value = initialLang;
+openOptionsButton.addEventListener('click', () => {
+  void browser.runtime.openOptionsPage();
+});
 
-  targetLangSelect.addEventListener('change', () => {
-    const nextLang = targetLangSelect.value;
-    if (isTargetLang(nextLang)) {
-      saveTargetLang(nextLang);
-    }
-  });
+async function initPopup(): Promise<void> {
+  const config = await loadConfig();
+  targetLangSelect.value = config.targetLang;
 
   try {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -85,9 +62,21 @@ async function initPopup(): Promise<void> {
     }
 
     activeTabId = tab.id;
+    if (tab.url && isUrlBlacklisted(tab.url, config.blacklist)) {
+      actionButton.disabled = true;
+      setStatus('当前域名已加入黑名单');
+      return;
+    }
+
     const status = await sendToActiveTab<TranslationStatusResponse>({
       type: 'GET_TRANSLATION_STATUS',
     });
+
+    if (status?.isBlacklisted) {
+      actionButton.disabled = true;
+      setStatus('当前域名已加入黑名单');
+      return;
+    }
 
     if (status?.isTranslated || status?.isTranslating) {
       renderButton('restore');

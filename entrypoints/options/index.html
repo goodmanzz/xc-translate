@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="manifest.open_in_tab" content="true" />
+    <title>xc-translate 设置</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <h1 class="title">xc-translate 设置</h1>
+        <p class="subtitle">快捷键：Alt + T（Mac 为 Option + T）切换当前页翻译</p>
+      </header>
+
+      <form id="options-form" class="form">
+        <section class="section">
+          <label class="label" for="engine">翻译引擎</label>
+          <select id="engine" class="control">
+            <option value="google">Google 免费机翻</option>
+            <option value="openai">OpenAI 兼容 API</option>
+          </select>
+
+          <div id="openai-fields" class="subpanel" hidden>
+            <div class="field">
+              <label class="label" for="openai-base-url">Base URL</label>
+              <input
+                id="openai-base-url"
+                class="control"
+                type="url"
+                placeholder="https://api.openai.com/v1"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="openai-api-key">API Key</label>
+              <input
+                id="openai-api-key"
+                class="control"
+                type="password"
+                placeholder="本地 Ollama 等场景可留空"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="openai-model">Model</label>
+              <input
+                id="openai-model"
+                class="control"
+                type="text"
+                placeholder="gpt-4o-mini / deepseek-chat / qwen2.5"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="openai-prompt">System Prompt</label>
+              <textarea id="openai-prompt" class="control textarea" rows="3"></textarea>
+            </div>
+
+            <div class="test-row">
+              <button id="test-btn" class="btn btn-secondary" type="button">测试连接</button>
+              <p id="test-result" class="hint" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <label class="label" for="target-lang">默认目标语言</label>
+          <select id="target-lang" class="control">
+            <option value="zh-CN">简体中文 (zh-CN)</option>
+            <option value="en">英语 (en)</option>
+            <option value="ja">日语 (ja)</option>
+          </select>
+        </section>
+
+        <section class="section">
+          <label class="label" for="translation-style">译文样式</label>
+          <select id="translation-style" class="control">
+            <option value="subtle">淡灰色文字（默认）</option>
+            <option value="underline">底部浅色虚线</option>
+            <option value="left-border">左侧细竖线引导</option>
+          </select>
+        </section>
+
+        <section class="section">
+          <label class="label" for="blacklist">域名黑名单</label>
+          <textarea
+            id="blacklist"
+            class="control textarea"
+            rows="5"
+            placeholder="每行一个域名（匹配该域名及其子域名），例如：&#10;github.com&#10;localhost"
+          ></textarea>
+        </section>
+
+        <div class="actions">
+          <button id="save-btn" class="btn btn-primary" type="submit">保存</button>
+          <p id="save-status" class="hint" role="status" aria-live="polite"></p>
+        </div>
+      </form>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

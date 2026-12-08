@@ -1,58 +1,20 @@
 import type { TargetLang } from '../messaging';
+import {
+  DEFAULT_RETRY_DELAYS_MS,
+  defaultSleep,
+  HttpStatusError,
+  ResponseFormatError,
+  withRetry,
+  withTimeoutSignal,
+  type RetryOptions,
+  type Translator,
+} from './base';
 
 const GOOGLE_TRANSLATE_ENDPOINT = 'https://translate.googleapis.com/translate_a/single';
 const REQUEST_TIMEOUT_MS = 15000;
-export const DEFAULT_RETRY_DELAYS_MS = [1000, 2000] as const;
 
-export interface GoogleTranslateOptions {
-  retryDelaysMs?: readonly number[];
-  sleep?: (ms: number) => Promise<void>;
-  timeoutMs?: number;
-}
-
-export class HttpStatusError extends Error {
-  readonly status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'HttpStatusError';
-    this.status = status;
-  }
-}
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isRetryableError(error: unknown): boolean {
-  if (error instanceof HttpStatusError) {
-    return error.status === 429 || error.status >= 500;
-  }
-  return true;
-}
-
-async function withRetry<T>(
-  operation: () => Promise<T>,
-  retryDelaysMs: readonly number[],
-  sleep: (ms: number) => Promise<void>
-): Promise<T> {
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
-    try {
-      return await operation();
-    } catch (error) {
-      lastError = error;
-      const delay = retryDelaysMs[attempt];
-      if (delay === undefined || !isRetryableError(error)) {
-        break;
-      }
-      await sleep(delay);
-    }
-  }
-
-  throw lastError;
-}
+export { HttpStatusError, DEFAULT_RETRY_DELAYS_MS };
+export type GoogleTranslateOptions = RetryOptions;
 
 async function fetchGoogleTranslationRaw(
   queryText: string,
@@ -67,13 +29,12 @@ async function fetchGoogleTranslationRaw(
     q: queryText,
   });
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutMessage = `Google 翻译请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络或代理设置`;
 
-  try {
+  return withTimeoutSignal(timeoutMs, timeoutMessage, async (signal) => {
     const response = await fetch(`${GOOGLE_TRANSLATE_ENDPOINT}?${params.toString()}`, {
       method: 'GET',
-      signal: controller.signal,
+      signal,
     });
 
     if (!response.ok) {
@@ -84,13 +45,11 @@ async function fetchGoogleTranslationRaw(
     const translated = parseGoogleTranslatePayload(payload);
 
     if (!translated) {
-      throw new Error('Google Translate returned empty translation');
+      throw new ResponseFormatError('Google Translate returned empty translation');
     }
 
     return translated;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  });
 }
 
 /**
@@ -171,4 +130,22 @@ function parseGoogleTranslatePayload(payload: unknown): string {
   }
 
   return parts.join('').trim();
+}
+
+export class GoogleTranslator implements Translator {
+  readonly id = 'google' as const;
+  readonly model = 'gtx';
+  private readonly options: GoogleTranslateOptions;
+
+  constructor(options: GoogleTranslateOptions = {}) {
+    this.options = options;
+  }
+
+  translateSingle(text: string, targetLang: TargetLang): Promise<string> {
+    return translateWithGoogle(text, targetLang, this.options);
+  }
+
+  translateBatchRaw(texts: string[], targetLang: TargetLang): Promise<string[] | null> {
+    return translateBatchRawWithGoogle(texts, targetLang, this.options);
+  }
 }

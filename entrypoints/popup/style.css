@@ -21,12 +21,34 @@ body {
   gap: 12px;
 }
 
+.header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: #111827;
+}
+
+.link-btn {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #6b7280;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: #2563eb;
+  background: #eff6ff;
 }
 
 .field {
