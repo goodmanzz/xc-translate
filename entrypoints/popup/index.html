@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>xc-translate</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <h1 class="title">xc-translate</h1>
+      <div class="field">
+        <label class="label" for="target-lang">目标语言</label>
+        <select id="target-lang" class="select">
+          <option value="zh-CN" selected>简体中文 (zh-CN)</option>
+          <option value="en">English (en)</option>
+          <option value="ja">日本語 (ja)</option>
+        </select>
+      </div>
+      <button id="action-btn" class="btn" type="button">翻译当前页</button>
+      <p id="status-text" class="status" role="status" aria-live="polite"></p>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
